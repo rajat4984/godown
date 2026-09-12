@@ -1,0 +1,5 @@
+flask
+pdfplumber
+openpyxl
+requests
+gunicorn
