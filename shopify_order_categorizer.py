@@ -193,6 +193,64 @@ def _write_merged(ws, row, value, font, fill=None, height=None, align="left"):
     return row + 1
 
 
+def summarize_products(categorized):
+    """Total quantity per product title and variant across every order.
+    Returns {title: {variant: qty}}."""
+    totals = {}
+    for groups in categorized.values():
+        for orders in groups.values():
+            for _, items in orders:
+                for item in items:
+                    variants = totals.setdefault(item["title"], {})
+                    variants[item["variant"]] = variants.get(item["variant"], 0) + item["qty"]
+    return totals
+
+
+def _write_product_summary(ws, row, categorized):
+    """Write the product summary section on its own printed page.
+    Each product gets a bold subtotal row, then one row per variant."""
+    totals = summarize_products(categorized)
+    grand_total = sum(q for v in totals.values() for q in v.values())
+
+    ws.row_breaks.append(Break(id=row - 1))
+    row = _write_merged(
+        ws, row, f"PRODUCT SUMMARY   ({grand_total} units)",
+        Font(name=FONT_NAME, size=16, bold=True, color="FFFFFF"),
+        fill=CATEGORY_FILL, height=28,
+    )
+    row += 1
+
+    for col, label in enumerate(["✓", "Qty", "Product / variant"], start=1):
+        ws.cell(row=row, column=col, value=label).font = Font(name=FONT_NAME, size=10, bold=True)
+    ws.row_dimensions[row].height = 16
+    row += 1
+
+    def write_line(qty, label, bold=False, fill=None):
+        for col, value in enumerate(["", qty, label], start=1):
+            c = ws.cell(row=row, column=col, value=value)
+            c.font = Font(name=FONT_NAME, size=12 if bold else 11, bold=bold)
+            c.border = CELL_BORDER
+            c.alignment = Alignment(horizontal="center" if col == 2 else "left", vertical="center")
+            if fill:
+                c.fill = fill
+        ws.row_dimensions[row].height = 20 if bold else 18
+
+    for title in sorted(totals):
+        variants = totals[title]
+        if list(variants) == ["Default"]:
+            write_line(variants["Default"], title, bold=True)
+            row += 1
+            continue
+        write_line(sum(variants.values()), title, bold=True, fill=GROUP_FILL)
+        row += 1
+        for variant in sorted(variants):
+            write_line(variants[variant], f"    {variant}")
+            row += 1
+
+    row += 1
+    return row
+
+
 def build_excel(categorized, output_path, sheet_name="Godown Pack List", shop_name="Daily Scribbless"):
     """Build a single printable sheet (not multiple tabs), grouped with big
     section headings, sized and paginated for A4 printing."""
@@ -298,6 +356,9 @@ def build_excel(categorized, output_path, sheet_name="Godown Pack List", shop_na
         Font(name=FONT_NAME, size=13, bold=True),
         fill=GROUP_FILL, height=24,
     )
+
+    # --- Product summary: total units per product/variant across all orders ---
+    row = _write_product_summary(ws, row + 1, categorized)
 
     # --- Print setup: A4, portrait, fit to one page wide, print on both sides ---
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
